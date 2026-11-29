@@ -511,6 +511,48 @@ def ha_get_items(needed_only: bool = True):
     finally:
         conn.close()
 
+@app.get("/api/items/links")
+@app.get("/api/ha/items/links")
+def get_items_links(needed_only: bool = True):
+    """Restituisce le URL associate agli articoli in lista (o nel catalogo se needed_only=false)."""
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    try:
+        if needed_only:
+            cursor.execute("""
+                SELECT id, name, quantity, category, link
+                FROM grocery_items
+                WHERE deleted = 0 AND needed = 1 AND link IS NOT NULL AND TRIM(link) != ''
+                ORDER BY category, name
+            """)
+        else:
+            cursor.execute("""
+                SELECT id, name, quantity, category, link
+                FROM grocery_items
+                WHERE deleted = 0 AND link IS NOT NULL AND TRIM(link) != ''
+                ORDER BY category, name
+            """)
+
+        rows = cursor.fetchall()
+        links_list = [
+            {
+                "id": r["id"],
+                "name": r["name"],
+                "quantity": r["quantity"] or "",
+                "category": r["category"] or "Uncategorized",
+                "url": r["link"].strip()
+            }
+            for r in rows
+        ]
+        return {
+            "count": len(links_list),
+            "urls": [entry["url"] for entry in links_list],
+            "items": links_list
+        }
+    finally:
+        conn.close()
+
 class HACompleteItemRequest(BaseModel):
     name: Optional[str] = None
     id: Optional[str] = None
