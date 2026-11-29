@@ -38,7 +38,7 @@ body {
         radial-gradient(at 100% 100%, rgba(15, 23, 42, 0.9) 0px, transparent 50%);
     color: var(--text-main);
     min-height: 100vh;
-    padding: 1.5rem 1rem;
+    padding: 1.5rem 1rem calc(88px + env(safe-area-inset-bottom, 0px));
     display: flex;
     justify-content: center;
 }
@@ -766,8 +766,7 @@ select option {
     color: var(--primary);
 }
 
-#online-cart-btn,
-#undo-remove-btn {
+#online-cart-btn {
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
@@ -777,20 +776,6 @@ select option {
     border-radius: var(--border-radius-sm);
     font-size: 0.85rem;
     font-weight: 500;
-}
-
-#undo-remove-btn:not(:disabled) {
-    border-color: var(--border-focus);
-    color: var(--primary);
-}
-
-#undo-remove-btn:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-}
-
-#undo-remove-btn:disabled:hover {
-    background-color: rgba(255, 255, 255, 0.05);
 }
 
 .online-cart-card {
@@ -1102,11 +1087,63 @@ select option {
     }
 }
 
-/* Scroll to Top (Back to Top FAB - Proposal A: Orange Glow) */
-.scroll-to-top {
+/* Floating Action Buttons (Annulla & Torna in cima) */
+.floating-actions {
     position: fixed;
     bottom: calc(24px + env(safe-area-inset-bottom, 0px));
     right: 20px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    z-index: 900;
+}
+
+.floating-undo-btn {
+    height: 48px;
+    padding: 0 1rem;
+    border-radius: 9999px;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    white-space: nowrap;
+    font-size: 0.9rem;
+    font-weight: 600;
+    background: rgba(15, 23, 42, 0.88);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    color: var(--text-main);
+    border: 1px solid var(--border-color);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+    cursor: pointer;
+    transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1),
+                box-shadow 0.2s ease,
+                border-color 0.2s ease,
+                color 0.2s ease,
+                opacity 0.2s ease;
+}
+
+.floating-undo-btn:not(:disabled) {
+    border-color: var(--border-focus);
+    color: var(--primary);
+    box-shadow: 0 4px 16px rgba(249, 115, 22, 0.25);
+}
+
+.floating-undo-btn:not(:disabled):hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 22px rgba(249, 115, 22, 0.4);
+}
+
+.floating-undo-btn:not(:disabled):active {
+    transform: translateY(0) scale(0.96);
+}
+
+.floating-undo-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+/* Scroll to Top (Back to Top FAB - Proposal A: Orange Glow) */
+.scroll-to-top {
     width: 48px;
     height: 48px;
     border-radius: 9999px;
@@ -1119,21 +1156,9 @@ select option {
     justify-content: center;
     font-size: 1.15rem;
     cursor: pointer;
-    z-index: 900;
-    opacity: 0;
-    visibility: hidden;
-    transform: translateY(14px) scale(0.9);
-    transition: opacity 0.25s cubic-bezier(0.4, 0, 0.2, 1),
-                transform 0.25s cubic-bezier(0.4, 0, 0.2, 1),
-                visibility 0.25s cubic-bezier(0.4, 0, 0.2, 1),
+    transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1),
                 box-shadow 0.2s ease,
                 background 0.2s ease;
-}
-
-.scroll-to-top.visible {
-    opacity: 1;
-    visibility: visible;
-    transform: translateY(0) scale(1);
 }
 
 .scroll-to-top:hover {
@@ -1147,7 +1172,7 @@ select option {
 }
 
 @media (min-width: 900px) {
-    .scroll-to-top {
+    .floating-actions {
         right: calc(50% - 400px + 20px);
     }
 }
