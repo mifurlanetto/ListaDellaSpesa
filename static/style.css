@@ -732,7 +732,8 @@ select option {
     color: var(--primary);
 }
 
-#online-cart-btn {
+#online-cart-btn,
+#undo-remove-btn {
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
@@ -742,6 +743,20 @@ select option {
     border-radius: var(--border-radius-sm);
     font-size: 0.85rem;
     font-weight: 500;
+}
+
+#undo-remove-btn:not(:disabled) {
+    border-color: var(--border-focus);
+    color: var(--primary);
+}
+
+#undo-remove-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+#undo-remove-btn:disabled:hover {
+    background-color: rgba(255, 255, 255, 0.05);
 }
 
 .online-cart-card {
@@ -975,6 +990,7 @@ select option {
         margin-top: 0.25rem;
         margin-bottom: 0.25rem;
         order: 0;
+        flex-wrap: wrap;
     }
     
     .supermarket-selector-container {

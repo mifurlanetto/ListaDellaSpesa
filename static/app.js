@@ -6,6 +6,7 @@ let isOnline = navigator.onLine;
 let searchQuery = "";
 let currentTab = "shopping"; // "shopping" or "catalog"
 let lastSyncTime = Date.now();
+let removedHistory = [];
 
 // Default Configurations
 const DEFAULT_CATEGORIES = {
@@ -76,6 +77,7 @@ const editCategoryForm = document.getElementById('edit-category-form');
 
 // Scroll To Top
 const scrollToTopBtn = document.getElementById('scroll-to-top');
+const undoRemoveBtn = document.getElementById('undo-remove-btn');
 
 
 // --- Initialization ---
@@ -380,6 +382,7 @@ function renderUI() {
     });
 
     updateScrollToTopVisibility();
+    updateUndoButton();
 }
 
 
@@ -416,6 +419,7 @@ function handleSearchSubmit() {
         existingItem.needed = 1;
         existingItem.deleted = 0;
         existingItem.updated_at = Date.now();
+        removedHistory = removedHistory.filter(entry => entry.id !== existingItem.id);
     } else {
         const newItem = {
             id: generateId(),
@@ -488,7 +492,18 @@ searchInput.addEventListener('input', (e) => {
 window.toggleItemNeeded = function(id) {
     const item = items.find(i => i.id === id);
     if (item) {
-        item.needed = item.needed ? 0 : 1;
+        if (item.needed === 1) {
+            removedHistory.push({
+                id: item.id,
+                name: item.name,
+                prevNeeded: 1,
+                snapshot: { ...item }
+            });
+            item.needed = 0;
+        } else {
+            item.needed = 1;
+            removedHistory = removedHistory.filter(entry => entry.id !== item.id);
+        }
         item.updated_at = Date.now();
         saveItemsLocally();
         renderUI();
@@ -500,6 +515,12 @@ window.deleteItem = function(id) {
     if (confirm('Sei sicuro di voler eliminare questo articolo dal catalogo?')) {
         const item = items.find(i => i.id === id);
         if (item) {
+            removedHistory.push({
+                id: item.id,
+                name: item.name,
+                prevNeeded: item.needed,
+                snapshot: { ...item }
+            });
             item.deleted = 1;
             item.updated_at = Date.now();
             saveItemsLocally();
@@ -508,6 +529,51 @@ window.deleteItem = function(id) {
         }
     }
 };
+
+function updateUndoButton() {
+    if (!undoRemoveBtn) return;
+    if (removedHistory.length > 0) {
+        const last = removedHistory[removedHistory.length - 1];
+        undoRemoveBtn.disabled = false;
+        undoRemoveBtn.title = `Annulla: rimetti "${last.name}"`;
+    } else {
+        undoRemoveBtn.disabled = true;
+        undoRemoveBtn.title = 'Nessun elemento da ripristinare';
+    }
+}
+
+function undoLastRemove() {
+    let restored = false;
+    while (removedHistory.length > 0) {
+        const last = removedHistory.pop();
+        const existing = items.find(i => i.id === last.id);
+        if (existing) {
+            if (existing.deleted === 0 && existing.needed === last.prevNeeded) {
+                continue;
+            }
+            existing.deleted = 0;
+            existing.needed = last.prevNeeded;
+            existing.updated_at = Date.now();
+        } else if (last.snapshot) {
+            items.push({
+                ...last.snapshot,
+                deleted: 0,
+                needed: last.prevNeeded,
+                updated_at: Date.now()
+            });
+        }
+        restored = true;
+        break;
+    }
+
+    if (restored) {
+        saveItemsLocally();
+        renderUI();
+        if (isOnline) syncItems();
+    } else {
+        updateUndoButton();
+    }
+}
 
 window.openEditModal = function(id) {
     const item = items.find(i => i.id === id);
@@ -993,6 +1059,7 @@ searchInput.addEventListener('keydown', (e) => {
     }
 });
 quickAddBtn.addEventListener('click', handleSearchSubmit);
+if (undoRemoveBtn) undoRemoveBtn.addEventListener('click', undoLastRemove);
 document.getElementById('close-modal').addEventListener('click', () => { editModal.classList.add('hidden'); });
 document.getElementById('cancel-edit').addEventListener('click', () => { editModal.classList.add('hidden'); });
 
