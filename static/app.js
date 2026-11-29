@@ -52,6 +52,7 @@ const supermarketSelectorContainer = document.getElementById('supermarket-select
 
 // Inputs & Forms
 const searchInput = document.getElementById('search-input');
+const clearSearchBtn = document.getElementById('clear-search-btn');
 const quickAddBtn = document.getElementById('quick-add-btn');
 
 // Lists & States
@@ -383,6 +384,7 @@ function renderUI() {
 
     updateScrollToTopVisibility();
     updateUndoButton();
+    updateClearSearchButton();
 }
 
 
@@ -529,6 +531,22 @@ window.deleteItem = function(id) {
         }
     }
 };
+
+function updateClearSearchButton() {
+    if (!clearSearchBtn || !searchInput) return;
+    if (searchInput.value.length > 0) {
+        clearSearchBtn.classList.remove('hidden');
+    } else {
+        clearSearchBtn.classList.add('hidden');
+    }
+}
+
+function clearSearchInput() {
+    if (!searchInput) return;
+    searchInput.value = '';
+    searchQuery = '';
+    renderUI();
+}
 
 function updateUndoButton() {
     if (!undoRemoveBtn) return;
@@ -1059,6 +1077,7 @@ searchInput.addEventListener('keydown', (e) => {
     }
 });
 quickAddBtn.addEventListener('click', handleSearchSubmit);
+if (clearSearchBtn) clearSearchBtn.addEventListener('click', clearSearchInput);
 if (undoRemoveBtn) undoRemoveBtn.addEventListener('click', undoLastRemove);
 document.getElementById('close-modal').addEventListener('click', () => { editModal.classList.add('hidden'); });
 document.getElementById('cancel-edit').addEventListener('click', () => { editModal.classList.add('hidden'); });
