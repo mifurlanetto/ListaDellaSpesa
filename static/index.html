@@ -76,10 +76,6 @@
                     <i class="fa-solid fa-cart-shopping"></i>
                     <span>Spesa Online</span>
                 </button>
-                <button id="undo-remove-btn" class="btn-secondary" title="Nessun elemento da ripristinare" disabled>
-                    <i class="fa-solid fa-rotate-left"></i>
-                    <span>Annulla</span>
-                </button>
             </div>
 
             <div class="search-bar" style="display: flex; align-items: center; width: 100%;">
@@ -377,10 +373,16 @@
 
     <div id="toast-container"></div>
 
-    <!-- Tasto Torna in Cima -->
-    <button id="scroll-to-top" class="scroll-to-top" title="Torna in cima" aria-label="Torna in cima">
-        <i class="fa-solid fa-arrow-up"></i>
-    </button>
+    <!-- Tasti Flottanti (Annulla e Torna in Cima) -->
+    <div class="floating-actions">
+        <button id="undo-remove-btn" class="floating-undo-btn" title="Nessun elemento da ripristinare" aria-label="Annulla rimozione" disabled>
+            <i class="fa-solid fa-rotate-left"></i>
+            <span>Annulla</span>
+        </button>
+        <button id="scroll-to-top" class="scroll-to-top" title="Torna in cima" aria-label="Torna in cima">
+            <i class="fa-solid fa-arrow-up"></i>
+        </button>
+    </div>
 
     <!-- Custom Scripts -->
     <script src="/static/app.js"></script>

@@ -382,7 +382,6 @@ function renderUI() {
         listViewContainer.appendChild(card);
     });
 
-    updateScrollToTopVisibility();
     updateUndoButton();
     updateClearSearchButton();
 }
@@ -1083,17 +1082,6 @@ document.getElementById('close-modal').addEventListener('click', () => { editMod
 document.getElementById('cancel-edit').addEventListener('click', () => { editModal.classList.add('hidden'); });
 
 // --- Scroll to Top Button ---
-function updateScrollToTopVisibility() {
-    if (!scrollToTopBtn) return;
-    if (window.scrollY > 250) {
-        scrollToTopBtn.classList.add('visible');
-    } else {
-        scrollToTopBtn.classList.remove('visible');
-    }
-}
-
-window.addEventListener('scroll', updateScrollToTopVisibility, { passive: true });
-
 if (scrollToTopBtn) {
     scrollToTopBtn.addEventListener('click', () => {
         window.scrollTo({
