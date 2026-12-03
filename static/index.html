@@ -139,14 +139,14 @@
                     </select>
                 </div>
                 <div class="input-group">
-                    <label for="edit-item-link">Link Spesa Online (es. Visotto)</label>
-                    <div class="link-input-wrapper">
-                        <input type="url" id="edit-item-link"
-                            placeholder="https://spesaonline.supermercativisotto.it/..." autocomplete="off">
-                        <a id="btn-test-link" href="#" target="_blank" rel="noopener noreferrer"
-                            class="btn-secondary link-test-btn" title="Apri link">
-                            <i class="fa-solid fa-arrow-up-right-from-square"></i>
-                        </a>
+                    <div class="links-label-row">
+                        <label>Link Spesa Online (principale e alternative)</label>
+                        <button type="button" id="btn-add-link" class="btn-secondary btn-xs" title="Aggiungi link alternativo">
+                            <i class="fa-solid fa-plus"></i> Aggiungi alternativa
+                        </button>
+                    </div>
+                    <div id="edit-links-container" class="edit-links-container">
+                        <!-- Populated dynamically -->
                     </div>
                 </div>
                 <div class="modal-buttons">
@@ -190,6 +190,28 @@
             <div class="modal-buttons" style="margin-top: 1rem;">
                 <button type="button" id="close-online-cart-btn" class="btn-secondary"
                     style="width: 100%;">Chiudi</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Item Alternative Links Modal -->
+    <div id="item-links-modal" class="modal hidden">
+        <div class="modal-content card item-links-card">
+            <div class="modal-header">
+                <div class="modal-title-group">
+                    <h2 id="item-links-modal-title"><i class="fa-solid fa-link" style="color: var(--primary);"></i> Link disponibili</h2>
+                    <p id="item-links-modal-subtitle" class="modal-subtitle">Scegli il prodotto principale o un'alternativa</p>
+                </div>
+                <button id="close-item-links-modal" class="btn-icon"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div id="item-links-modal-list" class="item-links-modal-list">
+                <!-- Populated dynamically -->
+            </div>
+            <div class="modal-buttons" style="margin-top: 1rem;">
+                <button type="button" id="btn-edit-item-links" class="btn-secondary">
+                    <i class="fa-solid fa-pen"></i> Modifica link
+                </button>
+                <button type="button" id="close-item-links-btn" class="btn-primary">Chiudi</button>
             </div>
         </div>
     </div>

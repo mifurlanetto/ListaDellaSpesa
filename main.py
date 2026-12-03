@@ -46,17 +46,25 @@ def init_db():
             needed INTEGER DEFAULT 0,
             deleted INTEGER DEFAULT 0,
             updated_at REAL NOT NULL,
-            link TEXT DEFAULT ''
+            link TEXT DEFAULT '',
+            links TEXT DEFAULT '[]'
         )
     """)
     # Add index on updated_at for fast sync querying
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_grocery_updated_at ON grocery_items(updated_at)")
     
-    # Migration: ensure 'link' column exists if upgrading an existing database
+    # Migration: ensure 'link' and 'links' columns exist if upgrading an existing database
     cursor.execute("PRAGMA table_info(grocery_items)")
     existing_cols = [row[1] for row in cursor.fetchall()]
     if "link" not in existing_cols:
         cursor.execute("ALTER TABLE grocery_items ADD COLUMN link TEXT DEFAULT ''")
+    if "links" not in existing_cols:
+        cursor.execute("ALTER TABLE grocery_items ADD COLUMN links TEXT DEFAULT '[]'")
+        cursor.execute("SELECT id, link FROM grocery_items WHERE link IS NOT NULL AND TRIM(link) != ''")
+        for row_id, row_link in cursor.fetchall():
+            clean = row_link.strip()
+            if clean:
+                cursor.execute("UPDATE grocery_items SET links = ? WHERE id = ?", (json.dumps([clean]), row_id))
     
     # Table for app settings (categories, supermarkets)
     cursor.execute("""
@@ -157,6 +165,44 @@ async def do_login(password: str = Form(...)):
     else:
         return RedirectResponse(url="/login?error=1", status_code=303)
 
+def normalize_links(link: Optional[str] = None, links: Optional[List[str]] = None) -> List[str]:
+    """Normalize and deduplicate primary/alternative links while preserving order."""
+    result: List[str] = []
+    seen = set()
+
+    if links is not None:
+        for entry in links:
+            if not entry:
+                continue
+            cleaned = str(entry).strip()
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                result.append(cleaned)
+
+    if link:
+        cleaned = str(link).strip()
+        if cleaned and cleaned not in seen:
+            # If links was not provided (or empty), primary link goes first; otherwise ensure it's included
+            if links is None or len(result) == 0:
+                result.insert(0, cleaned)
+            else:
+                result.append(cleaned)
+            seen.add(cleaned)
+
+    return result
+
+def parse_db_links(raw_links: Optional[str], raw_link: Optional[str]) -> List[str]:
+    """Parse stored JSON links column with fallback to legacy single link column."""
+    parsed: Optional[List[str]] = None
+    if raw_links:
+        try:
+            loaded = json.loads(raw_links)
+            if isinstance(loaded, list):
+                parsed = [str(x) for x in loaded]
+        except Exception:
+            parsed = None
+    return normalize_links(link=raw_link, links=parsed)
+
 class GroceryItem(BaseModel):
     id: str
     name: str
@@ -166,6 +212,7 @@ class GroceryItem(BaseModel):
     deleted: int
     updated_at: float
     link: Optional[str] = ""
+    links: Optional[List[str]] = None
 
 class SyncRequest(BaseModel):
     client_last_sync: float
@@ -189,34 +236,37 @@ def sync_groceries(payload: SyncRequest):
             cursor.execute("SELECT updated_at FROM grocery_items WHERE id = ?", (item.id,))
             row = cursor.fetchone()
             
-            item_link = item.link or ""
+            item_links = normalize_links(link=item.link, links=item.links)
+            item_link = item_links[0] if item_links else ""
+            item_links_json = json.dumps(item_links)
             if row is None:
                 # Insert new item
                 cursor.execute("""
-                    INSERT INTO grocery_items (id, name, quantity, category, needed, deleted, updated_at, link)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """, (item.id, item.name, item.quantity, item.category, item.needed, item.deleted, item.updated_at, item_link))
+                    INSERT INTO grocery_items (id, name, quantity, category, needed, deleted, updated_at, link, links)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (item.id, item.name, item.quantity, item.category, item.needed, item.deleted, item.updated_at, item_link, item_links_json))
             else:
                 db_updated_at = row["updated_at"]
                 # If client's update is newer, overwrite database
                 if item.updated_at > db_updated_at:
                     cursor.execute("""
                         UPDATE grocery_items
-                        SET name = ?, quantity = ?, category = ?, needed = ?, deleted = ?, updated_at = ?, link = ?
+                        SET name = ?, quantity = ?, category = ?, needed = ?, deleted = ?, updated_at = ?, link = ?, links = ?
                         WHERE id = ?
-                    """, (item.name, item.quantity, item.category, item.needed, item.deleted, item.updated_at, item_link, item.id))
+                    """, (item.name, item.quantity, item.category, item.needed, item.deleted, item.updated_at, item_link, item_links_json, item.id))
         
         conn.commit()
         
         # 2. Get updates from server since client's last sync time
         cursor.execute("""
-            SELECT id, name, quantity, category, needed, deleted, updated_at, link 
+            SELECT id, name, quantity, category, needed, deleted, updated_at, link, links 
             FROM grocery_items 
             WHERE updated_at > ?
         """, (payload.client_last_sync,))
         
         updates = []
         for row in cursor.fetchall():
+            row_links = parse_db_links(row["links"], row["link"])
             updates.append(GroceryItem(
                 id=row["id"],
                 name=row["name"],
@@ -225,7 +275,8 @@ def sync_groceries(payload: SyncRequest):
                 needed=row["needed"],
                 deleted=row["deleted"],
                 updated_at=row["updated_at"],
-                link=row["link"] or ""
+                link=row_links[0] if row_links else "",
+                links=row_links
             ))
             
         return SyncResponse(server_time=server_time, updates=updates)
@@ -386,6 +437,7 @@ class HAAddItemRequest(BaseModel):
     needed: Optional[int] = 1
     confirm: Optional[bool] = False
     link: Optional[str] = None
+    links: Optional[List[str]] = None
 
 @app.post("/api/ha/items")
 @app.post("/api/ha/add")
@@ -401,7 +453,7 @@ def ha_add_item(payload: HAAddItemRequest):
     
     try:
         # Check if item exists in catalog (case-insensitive)
-        cursor.execute("SELECT id, name, quantity, category, needed, deleted, link FROM grocery_items WHERE LOWER(name) = LOWER(?)", (item_name,))
+        cursor.execute("SELECT id, name, quantity, category, needed, deleted, link, links FROM grocery_items WHERE LOWER(name) = LOWER(?)", (item_name,))
         row = cursor.fetchone()
         
         if row is not None:
@@ -409,14 +461,18 @@ def ha_add_item(payload: HAAddItemRequest):
             item_id = row["id"]
             new_qty = payload.quantity.strip() if payload.quantity and payload.quantity.strip() else (row["quantity"] or "")
             new_cat = payload.category.strip() if payload.category and payload.category.strip() else (row["category"] or "Uncategorized")
-            new_link = payload.link.strip() if payload.link is not None else (row["link"] or "")
+            if payload.links is not None or payload.link is not None:
+                new_links = normalize_links(link=payload.link, links=payload.links)
+            else:
+                new_links = parse_db_links(row["links"], row["link"])
+            new_link = new_links[0] if new_links else ""
             needed_val = payload.needed if payload.needed is not None else 1
             
             cursor.execute("""
                 UPDATE grocery_items
-                SET name = ?, quantity = ?, category = ?, needed = ?, deleted = 0, updated_at = ?, link = ?
+                SET name = ?, quantity = ?, category = ?, needed = ?, deleted = 0, updated_at = ?, link = ?, links = ?
                 WHERE id = ?
-            """, (row["name"], new_qty, new_cat, needed_val, now_ms, new_link, item_id))
+            """, (row["name"], new_qty, new_cat, needed_val, now_ms, new_link, json.dumps(new_links), item_id))
             conn.commit()
             
             return {
@@ -431,7 +487,8 @@ def ha_add_item(payload: HAAddItemRequest):
                     "needed": needed_val,
                     "deleted": 0,
                     "updated_at": now_ms,
-                    "link": new_link
+                    "link": new_link,
+                    "links": new_links
                 }
             }
         else:
@@ -448,13 +505,14 @@ def ha_add_item(payload: HAAddItemRequest):
             new_id = uuid.uuid4().hex[:10]
             qty = payload.quantity.strip() if payload.quantity else ""
             cat = payload.category.strip() if payload.category and payload.category.strip() else predict_category(item_name, cursor)
-            link_val = payload.link.strip() if payload.link else ""
+            links_val = normalize_links(link=payload.link, links=payload.links)
+            link_val = links_val[0] if links_val else ""
             needed_val = payload.needed if payload.needed is not None else 1
             
             cursor.execute("""
-                INSERT INTO grocery_items (id, name, quantity, category, needed, deleted, updated_at, link)
-                VALUES (?, ?, ?, ?, ?, 0, ?, ?)
-            """, (new_id, item_name, qty, cat, needed_val, now_ms, link_val))
+                INSERT INTO grocery_items (id, name, quantity, category, needed, deleted, updated_at, link, links)
+                VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
+            """, (new_id, item_name, qty, cat, needed_val, now_ms, link_val, json.dumps(links_val)))
             conn.commit()
             
             return {
@@ -469,7 +527,8 @@ def ha_add_item(payload: HAAddItemRequest):
                     "needed": needed_val,
                     "deleted": 0,
                     "updated_at": now_ms,
-                    "link": link_val
+                    "link": link_val,
+                    "links": links_val
                 }
             }
     except HTTPException:
@@ -487,23 +546,24 @@ def ha_get_items(needed_only: bool = True):
     cursor = conn.cursor()
     try:
         if needed_only:
-            cursor.execute("SELECT id, name, quantity, category, needed, updated_at, link FROM grocery_items WHERE deleted = 0 AND needed = 1 ORDER BY category, name")
+            cursor.execute("SELECT id, name, quantity, category, needed, updated_at, link, links FROM grocery_items WHERE deleted = 0 AND needed = 1 ORDER BY category, name")
         else:
-            cursor.execute("SELECT id, name, quantity, category, needed, updated_at, link FROM grocery_items WHERE deleted = 0 ORDER BY category, name")
+            cursor.execute("SELECT id, name, quantity, category, needed, updated_at, link, links FROM grocery_items WHERE deleted = 0 ORDER BY category, name")
             
         rows = cursor.fetchall()
-        items_list = [
-            {
+        items_list = []
+        for r in rows:
+            row_links = parse_db_links(r["links"], r["link"])
+            items_list.append({
                 "id": r["id"],
                 "name": r["name"],
                 "quantity": r["quantity"] or "",
                 "category": r["category"] or "Uncategorized",
                 "needed": r["needed"],
                 "updated_at": r["updated_at"],
-                "link": r["link"] or ""
-            }
-            for r in rows
-        ]
+                "link": row_links[0] if row_links else "",
+                "links": row_links
+            })
         return {
             "count": len(items_list),
             "items": items_list
@@ -521,33 +581,38 @@ def get_items_links(needed_only: bool = True):
     try:
         if needed_only:
             cursor.execute("""
-                SELECT id, name, quantity, category, link
+                SELECT id, name, quantity, category, link, links
                 FROM grocery_items
-                WHERE deleted = 0 AND needed = 1 AND link IS NOT NULL AND TRIM(link) != ''
+                WHERE deleted = 0 AND needed = 1
                 ORDER BY category, name
             """)
         else:
             cursor.execute("""
-                SELECT id, name, quantity, category, link
+                SELECT id, name, quantity, category, link, links
                 FROM grocery_items
-                WHERE deleted = 0 AND link IS NOT NULL AND TRIM(link) != ''
+                WHERE deleted = 0
                 ORDER BY category, name
             """)
 
         rows = cursor.fetchall()
-        links_list = [
-            {
+        links_list = []
+        all_urls = []
+        for r in rows:
+            row_links = parse_db_links(r["links"], r["link"])
+            if not row_links:
+                continue
+            links_list.append({
                 "id": r["id"],
                 "name": r["name"],
                 "quantity": r["quantity"] or "",
                 "category": r["category"] or "Uncategorized",
-                "url": r["link"].strip()
-            }
-            for r in rows
-        ]
+                "url": row_links[0],
+                "urls": row_links
+            })
+            all_urls.extend(row_links)
         return {
             "count": len(links_list),
-            "urls": [entry["url"] for entry in links_list],
+            "urls": all_urls,
             "items": links_list
         }
     finally:

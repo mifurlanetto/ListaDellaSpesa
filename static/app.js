@@ -116,11 +116,46 @@ function sanitizeUrl(url) {
     return '';
 }
 
+function normalizeLinksList(link, links) {
+    const result = [];
+    const seen = new Set();
+    if (Array.isArray(links)) {
+        links.forEach(entry => {
+            const clean = sanitizeUrl(entry);
+            if (clean && !seen.has(clean)) {
+                seen.add(clean);
+                result.push(clean);
+            }
+        });
+    }
+    const cleanPrimary = sanitizeUrl(link);
+    if (cleanPrimary && !seen.has(cleanPrimary)) {
+        if (!Array.isArray(links) || result.length === 0) {
+            result.unshift(cleanPrimary);
+        } else {
+            result.push(cleanPrimary);
+        }
+    }
+    return result;
+}
+
+function getItemLinks(item) {
+    if (!item) return [];
+    return normalizeLinksList(item.link, item.links);
+}
+
 // --- Data Management (Local Storage) ---
 function loadLocalData() {
     // Items
     const savedItems = localStorage.getItem('groceries_items');
-    items = savedItems ? JSON.parse(savedItems).map(i => ({ link: "", ...i })) : [];
+    items = savedItems ? JSON.parse(savedItems).map(i => {
+        const normalizedLinks = normalizeLinksList(i.link, i.links);
+        return {
+            ...i,
+            links: normalizedLinks,
+            link: normalizedLinks[0] || ""
+        };
+    }) : [];
     itemsLastSync = parseFloat(localStorage.getItem('groceries_last_sync') || '0');
     lastSyncTime = parseFloat(localStorage.getItem('groceries_last_sync') || Date.now().toString());
     
@@ -353,7 +388,23 @@ function renderUI() {
             </div>
             <div class="category-items-list">
                 ${catItems.map(item => {
-                    const itemLink = item.link ? sanitizeUrl(item.link) : '';
+                    const itemLinks = getItemLinks(item);
+                    const primaryLink = itemLinks[0] || '';
+                    let linkActionHtml = '';
+                    if (itemLinks.length === 1) {
+                        linkActionHtml = `
+                            <a href="${escapeHtml(primaryLink)}" target="_blank" rel="noopener noreferrer" class="btn-link" title="Apri su Spesa Online" onclick="event.stopPropagation()">
+                                <i class="fa-solid fa-arrow-up-right-from-square"></i>
+                            </a>
+                        `;
+                    } else if (itemLinks.length > 1) {
+                        linkActionHtml = `
+                            <button type="button" class="btn-link has-alts" title="Scegli tra ${itemLinks.length} link disponibili" onclick="event.stopPropagation(); openItemLinksModal('${item.id}')">
+                                <i class="fa-solid fa-arrow-up-right-from-square"></i>
+                                <span class="link-count-badge">${itemLinks.length}</span>
+                            </button>
+                        `;
+                    }
                     return `
                     <div class="item-row ${item.needed ? 'needed' : 'not-needed'}" data-id="${item.id}">
                         <div class="item-left" onclick="toggleItemNeeded('${item.id}')">
@@ -366,11 +417,7 @@ function renderUI() {
                             </div>
                         </div>
                         <div class="item-actions">
-                            ${itemLink ? `
-                                <a href="${escapeHtml(itemLink)}" target="_blank" rel="noopener noreferrer" class="btn-link" title="Apri su Spesa Online" onclick="event.stopPropagation()">
-                                    <i class="fa-solid fa-arrow-up-right-from-square"></i>
-                                </a>
-                            ` : ''}
+                            ${linkActionHtml}
                             <button class="btn-edit" onclick="openEditModal('${item.id}')" title="Modifica"><i class="fa-solid fa-pen"></i></button>
                             <button class="btn-delete" onclick="deleteItem('${item.id}')" title="Elimina"><i class="fa-solid fa-trash"></i></button>
                         </div>
@@ -430,7 +477,8 @@ function handleSearchSubmit() {
             needed: 1, // Added from quick bar means we want it
             deleted: 0,
             updated_at: Date.now(),
-            link: ""
+            link: "",
+            links: []
         };
         items.push(newItem);
     }
@@ -448,8 +496,9 @@ editItemForm.addEventListener('submit', (e) => {
     const name = document.getElementById('edit-item-name').value.trim();
     const qty = document.getElementById('edit-item-qty').value.trim();
     const category = document.getElementById('edit-item-category').value;
-    const linkInput = document.getElementById('edit-item-link');
-    const link = linkInput ? sanitizeUrl(linkInput.value.trim()) : "";
+    const linkInputs = Array.from(document.querySelectorAll('#edit-links-container .edit-item-link-input'));
+    const links = normalizeLinksList(null, linkInputs.map(inp => inp.value.trim()));
+    const link = links[0] || "";
     
     if (id) {
         // Editing existing item
@@ -459,6 +508,7 @@ editItemForm.addEventListener('submit', (e) => {
             item.quantity = qty;
             item.category = category;
             item.link = link;
+            item.links = links;
             item.updated_at = Date.now();
         }
     } else {
@@ -469,6 +519,7 @@ editItemForm.addEventListener('submit', (e) => {
             quantity: qty,
             category: category,
             link: link,
+            links: links,
             needed: 1,
             deleted: 0,
             updated_at: Date.now()
@@ -592,6 +643,102 @@ function undoLastRemove() {
     }
 }
 
+const editLinksContainer = document.getElementById('edit-links-container');
+const btnAddLink = document.getElementById('btn-add-link');
+
+function updateLinkRowBadges() {
+    if (!editLinksContainer) return;
+    const rows = Array.from(editLinksContainer.querySelectorAll('.link-input-wrapper'));
+    rows.forEach((row, idx) => {
+        const badge = row.querySelector('.link-role-badge');
+        const input = row.querySelector('.edit-item-link-input');
+        if (badge) {
+            badge.textContent = idx === 0 ? 'Princ.' : `Alt. ${idx}`;
+            badge.classList.toggle('primary', idx === 0);
+        }
+        if (input) {
+            input.placeholder = idx === 0
+                ? 'Link principale (https://...)'
+                : `Link alternativo ${idx} (https://...)`;
+        }
+    });
+}
+
+function addEditLinkRow(urlValue = '', focusInput = false) {
+    if (!editLinksContainer) return;
+    const row = document.createElement('div');
+    row.className = 'link-input-wrapper';
+
+    const badge = document.createElement('span');
+    badge.className = 'link-role-badge';
+
+    const input = document.createElement('input');
+    input.type = 'url';
+    input.className = 'edit-item-link-input';
+    input.autocomplete = 'off';
+    input.value = urlValue || '';
+
+    const testBtn = document.createElement('a');
+    testBtn.className = 'btn-secondary link-test-btn';
+    testBtn.target = '_blank';
+    testBtn.rel = 'noopener noreferrer';
+    testBtn.title = 'Apri link';
+    testBtn.innerHTML = '<i class="fa-solid fa-arrow-up-right-from-square"></i>';
+
+    const updateTestBtn = () => {
+        const val = sanitizeUrl(input.value.trim());
+        if (val) {
+            testBtn.href = val;
+            testBtn.style.display = 'inline-flex';
+        } else {
+            testBtn.style.display = 'none';
+        }
+    };
+    input.addEventListener('input', updateTestBtn);
+    updateTestBtn();
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'btn-secondary link-remove-btn';
+    removeBtn.title = 'Rimuovi link';
+    removeBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
+    removeBtn.addEventListener('click', () => {
+        const totalRows = editLinksContainer.querySelectorAll('.link-input-wrapper').length;
+        if (totalRows <= 1) {
+            input.value = '';
+            updateTestBtn();
+            input.focus();
+        } else {
+            row.remove();
+            updateLinkRowBadges();
+        }
+    });
+
+    row.appendChild(badge);
+    row.appendChild(input);
+    row.appendChild(testBtn);
+    row.appendChild(removeBtn);
+    editLinksContainer.appendChild(row);
+    updateLinkRowBadges();
+
+    if (focusInput) {
+        input.focus();
+    }
+}
+
+function renderEditLinks(linksArray) {
+    if (!editLinksContainer) return;
+    editLinksContainer.innerHTML = '';
+    const list = Array.isArray(linksArray) && linksArray.length > 0 ? linksArray : [''];
+    list.forEach(url => addEditLinkRow(url, false));
+}
+
+if (btnAddLink) {
+    btnAddLink.addEventListener('click', () => {
+        addEditLinkRow('', true);
+    });
+}
+
 window.openEditModal = function(id) {
     const item = items.find(i => i.id === id);
     if (item) {
@@ -600,41 +747,12 @@ window.openEditModal = function(id) {
         document.getElementById('edit-item-qty').value = item.quantity || '';
         document.getElementById('edit-item-category').value = item.category;
         
-        const linkInput = document.getElementById('edit-item-link');
-        const testBtn = document.getElementById('btn-test-link');
-        const itemLink = item.link || '';
-        if (linkInput) {
-            linkInput.value = itemLink;
-        }
-        if (testBtn) {
-            const valid = sanitizeUrl(itemLink);
-            if (valid) {
-                testBtn.href = valid;
-                testBtn.style.display = 'inline-flex';
-            } else {
-                testBtn.style.display = 'none';
-            }
-        }
+        renderEditLinks(getItemLinks(item));
         
         document.getElementById('edit-modal-title').textContent = "Modifica Articolo";
         editModal.classList.remove('hidden');
     }
 };
-
-// Wire up dynamic preview for test link in edit modal
-const editItemLinkInput = document.getElementById('edit-item-link');
-const editItemTestLinkBtn = document.getElementById('btn-test-link');
-if (editItemLinkInput && editItemTestLinkBtn) {
-    editItemLinkInput.addEventListener('input', () => {
-        const val = sanitizeUrl(editItemLinkInput.value.trim());
-        if (val) {
-            editItemTestLinkBtn.href = val;
-            editItemTestLinkBtn.style.display = 'inline-flex';
-        } else {
-            editItemTestLinkBtn.style.display = 'none';
-        }
-    });
-}
 
 
 // --- Settings Dashboard Operations ---
@@ -948,7 +1066,13 @@ async function syncItemsRequest() {
     let stats = { itemsAdded: 0, itemsRemoved: 0 };
     
     // Merge updates
-    data.updates.forEach(serverItem => {
+    data.updates.forEach(rawServerItem => {
+        const normalizedLinks = normalizeLinksList(rawServerItem.link, rawServerItem.links);
+        const serverItem = {
+            ...rawServerItem,
+            links: normalizedLinks,
+            link: normalizedLinks[0] || ""
+        };
         const localIndex = items.findIndex(i => i.id === serverItem.id);
         if (localIndex > -1) {
             if (serverItem.updated_at > items[localIndex].updated_at) {
@@ -1162,6 +1286,7 @@ if (mandarineImportForm) {
                     }
                 } else {
                     // Create new
+                    const mLinks = normalizeLinksList(mItem.link, mItem.links);
                     const newItem = {
                         id: generateId(),
                         name: mItem.name,
@@ -1170,7 +1295,8 @@ if (mandarineImportForm) {
                         needed: isNeeded,
                         deleted: 0,
                         updated_at: now,
-                        link: mItem.link || ""
+                        link: mLinks[0] || "",
+                        links: mLinks
                     };
                     items.push(newItem);
                     importedCount++;
@@ -1213,7 +1339,7 @@ function renderOnlineCartModal() {
     if (!onlineCartItemsList) return;
     
     const neededItems = items.filter(i => !i.deleted && i.needed === 1);
-    const withLinks = neededItems.filter(i => i.link && i.link.trim().length > 0);
+    const withLinks = neededItems.filter(i => getItemLinks(i).length > 0);
     
     if (onlineCartStats) {
         onlineCartStats.innerHTML = `<strong>${withLinks.length}</strong> su <strong>${neededItems.length}</strong> articoli hanno un link`;
@@ -1237,9 +1363,34 @@ function renderOnlineCartModal() {
     
     onlineCartItemsList.innerHTML = neededItems.map(item => {
         const catMeta = appSettings.categories[item.category] || { icon: "❓", label: item.category };
-        const hasLink = item.link && item.link.trim().length > 0;
-        const validUrl = hasLink ? sanitizeUrl(item.link) : '';
+        const itemLinks = getItemLinks(item);
+        const hasLink = itemLinks.length > 0;
         
+        let actionsHtml = '';
+        if (!hasLink) {
+            actionsHtml = `
+                <button class="btn-secondary btn-sm" onclick="openEditModal('${item.id}'); if(onlineCartModal) onlineCartModal.classList.add('hidden');" title="Aggiungi link a questo articolo" style="padding: 0.4rem 0.65rem; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 0.3rem;">
+                    <i class="fa-solid fa-link"></i> + Link
+                </button>
+            `;
+        } else if (itemLinks.length === 1) {
+            actionsHtml = `
+                <a href="${escapeHtml(itemLinks[0])}" target="_blank" rel="noopener noreferrer" class="btn-primary online-cart-link-btn" title="Apri prodotto su Spesa Online">
+                    <i class="fa-solid fa-arrow-up-right-from-square"></i> Apri
+                </a>
+            `;
+        } else {
+            actionsHtml = `
+                <div class="online-cart-links-group">
+                    ${itemLinks.map((url, idx) => `
+                        <a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="${idx === 0 ? 'btn-primary' : 'btn-secondary'} online-cart-link-btn" title="${escapeHtml(url)}">
+                            <i class="fa-solid fa-arrow-up-right-from-square"></i> ${idx === 0 ? 'Principale' : `Alt. ${idx}`}
+                        </a>
+                    `).join('')}
+                </div>
+            `;
+        }
+
         return `
             <div class="online-cart-row ${hasLink ? 'has-link' : ''}">
                 <div class="online-cart-info">
@@ -1250,19 +1401,58 @@ function renderOnlineCartModal() {
                     </div>
                 </div>
                 <div class="online-cart-item-actions">
-                    ${hasLink ? `
-                        <a href="${escapeHtml(validUrl)}" target="_blank" rel="noopener noreferrer" class="btn-primary online-cart-link-btn" title="Apri prodotto su Spesa Online">
-                            <i class="fa-solid fa-arrow-up-right-from-square"></i> Apri
-                        </a>
-                    ` : `
-                        <button class="btn-secondary btn-sm" onclick="openEditModal('${item.id}'); if(onlineCartModal) onlineCartModal.classList.add('hidden');" title="Aggiungi link a questo articolo" style="padding: 0.4rem 0.65rem; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 0.3rem;">
-                            <i class="fa-solid fa-link"></i> + Link
-                        </button>
-                    `}
+                    ${actionsHtml}
                 </div>
             </div>
         `;
     }).join('');
+}
+
+// --- Item Alternative Links Modal ---
+const itemLinksModal = document.getElementById('item-links-modal');
+const itemLinksModalTitle = document.getElementById('item-links-modal-title');
+const itemLinksModalList = document.getElementById('item-links-modal-list');
+const closeItemLinksModal = document.getElementById('close-item-links-modal');
+const closeItemLinksBtn = document.getElementById('close-item-links-btn');
+const btnEditItemLinks = document.getElementById('btn-edit-item-links');
+let currentLinksModalItemId = null;
+
+window.openItemLinksModal = function(id) {
+    const item = items.find(i => i.id === id);
+    if (!item || !itemLinksModal || !itemLinksModalList) return;
+    currentLinksModalItemId = id;
+
+    const itemLinks = getItemLinks(item);
+    if (itemLinksModalTitle) {
+        itemLinksModalTitle.innerHTML = `<i class="fa-solid fa-link" style="color: var(--primary);"></i> ${escapeHtml(item.name)}`;
+    }
+
+    itemLinksModalList.innerHTML = itemLinks.map((url, idx) => `
+        <div class="item-link-option-row">
+            <div class="item-link-option-info">
+                <span class="item-link-option-label">${idx === 0 ? 'Link Principale' : `Alternativa ${idx}`}</span>
+                <span class="item-link-option-url" title="${escapeHtml(url)}">${escapeHtml(url)}</span>
+            </div>
+            <a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="${idx === 0 ? 'btn-primary' : 'btn-secondary'} online-cart-link-btn">
+                <i class="fa-solid fa-arrow-up-right-from-square"></i> Apri
+            </a>
+        </div>
+    `).join('');
+
+    itemLinksModal.classList.remove('hidden');
+};
+
+if (closeItemLinksModal) {
+    closeItemLinksModal.addEventListener('click', () => itemLinksModal.classList.add('hidden'));
+}
+if (closeItemLinksBtn) {
+    closeItemLinksBtn.addEventListener('click', () => itemLinksModal.classList.add('hidden'));
+}
+if (btnEditItemLinks) {
+    btnEditItemLinks.addEventListener('click', () => {
+        if (itemLinksModal) itemLinksModal.classList.add('hidden');
+        if (currentLinksModalItemId) openEditModal(currentLinksModalItemId);
+    });
 }
 
 if (onlineCartBtn) {
@@ -1281,7 +1471,7 @@ if (closeOnlineCartBtn) {
 if (btnOpenAllLinks) {
     btnOpenAllLinks.addEventListener('click', () => {
         const neededItems = items.filter(i => !i.deleted && i.needed === 1);
-        const linksToOpen = neededItems.map(i => sanitizeUrl(i.link)).filter(l => l.length > 0);
+        const linksToOpen = neededItems.map(i => getItemLinks(i)[0] || '').filter(l => l.length > 0);
         
         if (linksToOpen.length === 0) {
             showToast("Nessun articolo ha un link configurato.");
